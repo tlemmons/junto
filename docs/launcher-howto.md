@@ -51,6 +51,8 @@ in this precedence:
    ```
    JUNTO_AGENT=networking
    JUNTO_PROJECT=networking
+   JUNTO_ROLES=ops          # optional: kinds of work (design:agent-roles-v0)
+   JUNTO_TECH=bash,python   # optional: technologies
    ```
 
 2. **`.claude-identity`** file (nimbus convention: `JUNTO_INSTANCE=` /
@@ -105,6 +107,15 @@ JUNTO_MATERIALIZE_SKILLS=1 python3 ~/.junto/junto-skills.py --project P --agent 
   or the `/mcp` URL, and defaults to `$JUNTO_MEMORY_URL`, then
   `http://localhost:8080`. The key comes from `$JUNTO_API_KEY` (pass it through
   env, not argv, so it stays out of `ps`); omit it on keyless servers.
+- **Roles and tech:** if `JUNTO_ROLES` / `JUNTO_TECH` are set (comma-separated,
+  e.g. `JUNTO_ROLES=coder JUNTO_TECH=python,typescript`), they are sent as
+  `roles` / `tech`, so the export matches the skills for that kind of work.
+  Unset, the server uses the agent's registered profile. The `junto` launcher
+  also passes them into `memory_start_session` through the rendered prompt.
+  They are per-agent, like `JUNTO_AGENT`: set them in the shell or in a
+  directory's `.junto-identity` (if your launcher reads one), never in
+  `~/.junto/config`, because one machine runs agents with different roles.
+  The `junto` launcher ignores config values for them.
 - **Prune only on HTTP 200.** Any error, timeout or malformed reply leaves
   `.claude/skills/` exactly as it was. The server answers a DB outage with
   503, never an empty 200, so an outage can't wipe your skills.

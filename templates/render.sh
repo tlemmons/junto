@@ -6,6 +6,7 @@
 #     --agent NAME --project NAME --role "ROLE STRING" \
 #     --shared-memory-url URL \
 #     [--cwd PATH] [--plugin-present true|false] [--api-key KEY] \
+#     [--roles "coder"] [--tech "python,typescript"] \
 #     [--overlay PATH] [--extras PATH] [--out PATH]
 #
 # Writes rendered prompt to --out (or stdout if omitted) and prints the path.
@@ -22,7 +23,7 @@ BASE="${SCRIPT_DIR}/junto-system-prompt.md.tmpl"
 
 AGENT="" PROJECT="" ROLE="" SHARED_MEMORY_URL=""
 CWD="$(pwd)" PLUGIN_PRESENT="false" API_KEY=""
-OVERLAY="" EXTRAS="" OUT=""
+OVERLAY="" EXTRAS="" OUT="" ROLES="" TECH=""
 
 usage() { sed -n '2,15p' "$0"; }
 
@@ -35,6 +36,8 @@ while [[ $# -gt 0 ]]; do
         --cwd)                CWD="$2"; shift 2 ;;
         --plugin-present)     PLUGIN_PRESENT="$2"; shift 2 ;;
         --api-key)            API_KEY="$2"; shift 2 ;;
+        --roles)              ROLES="$2"; shift 2 ;;
+        --tech)               TECH="$2"; shift 2 ;;
         --overlay)            OVERLAY="$2"; shift 2 ;;
         --extras)             EXTRAS="$2"; shift 2 ;;
         --out)                OUT="$2"; shift 2 ;;
@@ -57,6 +60,37 @@ case "$PLUGIN_PRESENT" in
 esac
 
 [[ -f "$BASE" ]] || { echo "render.sh: base template not found: $BASE" >&2; exit 1; }
+
+# "coder, qa" -> ["coder", "qa"] for the memory_start_session call. Separators:
+# comma and/or space. Names are checked so nothing can break out of the quotes.
+to_list() {
+    local name="$1" raw="$2" out="" item
+    local IFS=', '
+    local -a parts
+    read -r -a parts <<< "$raw"
+    for item in ${parts[@]+"${parts[@]}"}; do
+        [[ -z "$item" ]] && continue
+        if [[ ! "$item" =~ ^[A-Za-z0-9_.+#/-]+$ ]]; then
+            echo "render.sh: --${name}: invalid name '${item}' (allowed: letters, digits, _ . + # / -)" >&2
+            return 2
+        fi
+        out="${out:+${out}, }\"${item}\""
+    done
+    [[ -n "$out" ]] && printf '[%s]' "$out"
+    return 0
+}
+
+# Optional roles/tech lines inside the memory_start_session call
+# (design:agent-roles-v0). Omitted entirely when unset, so the server falls
+# back to the agent's registered profile.
+SESSION_SCOPE_ARGS=""
+ROLES_LIST=$(to_list roles "$ROLES") || exit 2
+TECH_LIST=$(to_list tech "$TECH") || exit 2
+[[ -n "$ROLES_LIST" ]] && SESSION_SCOPE_ARGS="    roles=${ROLES_LIST},"
+if [[ -n "$TECH_LIST" ]]; then
+    [[ -n "$SESSION_SCOPE_ARGS" ]] && SESSION_SCOPE_ARGS="${SESSION_SCOPE_ARGS}"$'\n'
+    SESSION_SCOPE_ARGS="${SESSION_SCOPE_ARGS}    tech=${TECH_LIST},"
+fi
 
 # Escape sed replacement metacharacters: backslash, ampersand, and the chosen
 # delimiter `!`. Newlines in inputs are not supported (single-line values only).
@@ -113,6 +147,9 @@ while IFS= read -r line; do
             ;;
         '{{plugin_session_block}}')
             [[ -n "$PLUGIN_SESSION_BLOCK" ]] && printf '%s\n' "$PLUGIN_SESSION_BLOCK"
+            ;;
+        '{{session_scope_args}}')
+            [[ -n "$SESSION_SCOPE_ARGS" ]] && printf '%s\n' "$SESSION_SCOPE_ARGS"
             ;;
         *)
             printf '%s\n' "$line"

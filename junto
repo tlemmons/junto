@@ -21,6 +21,11 @@
 #   JUNTO_AGENT       Agent name          (default: prompted or cwd basename)
 #   JUNTO_PROJECT     Project name        (default: prompted or cwd basename)
 #   JUNTO_ROLE        One-line role       (default: General work agent)
+#   JUNTO_ROLES       Kinds of work, comma-separated, e.g. "coder" (optional;
+#                     shell env only, like JUNTO_AGENT; unset = the server uses
+#                     the agent's registered profile). design:agent-roles-v0.
+#   JUNTO_TECH        Technologies, comma-separated, e.g. "python,typescript"
+#                     (optional; shell env only; unset = profile/project stack).
 #   JUNTO_MEMORY_URL  MCP server URL      (required, set during machine setup)
 #   JUNTO_API_KEY     MCP API key         (required, set during machine setup)
 #   JUNTO_OVERLAY     Path to overlay .md (optional)
@@ -216,6 +221,8 @@ PYEOF
 # per-directory identity resolution done in Phase 2.
 _EXPLICIT_AGENT="${JUNTO_AGENT:-}"
 _EXPLICIT_PROJECT="${JUNTO_PROJECT:-}"
+_EXPLICIT_ROLES="${JUNTO_ROLES:-}"
+_EXPLICIT_TECH="${JUNTO_TECH:-}"
 
 if [[ -f "$CONFIG" ]]; then
     set -a
@@ -235,6 +242,9 @@ fi
 # junto-setup.sh runs and should not bypass per-directory detection.
 JUNTO_AGENT="${_EXPLICIT_AGENT}"
 JUNTO_PROJECT="${_EXPLICIT_PROJECT}"
+# Roles/tech are per-agent like identity: the shell env wins, config never sets them.
+JUNTO_ROLES="${_EXPLICIT_ROLES}"
+JUNTO_TECH="${_EXPLICIT_TECH}"
 
 # Keyless is valid (open-auth server). Default the key now — BEFORE any reference
 # (the setup-mode wizard prompt embeds it) — so set -u doesn't trip on an unset key.
@@ -431,7 +441,7 @@ if [[ -z "$JUNTO_API_KEY" ]]; then
 fi
 
 JUNTO_SHARED_MEMORY_URL="${JUNTO_MEMORY_URL}"
-export JUNTO_AGENT JUNTO_PROJECT JUNTO_ROLE JUNTO_MEMORY_URL JUNTO_SHARED_MEMORY_URL JUNTO_CHANNEL_DELAY JUNTO_COMPONENT
+export JUNTO_AGENT JUNTO_PROJECT JUNTO_ROLE JUNTO_ROLES JUNTO_TECH JUNTO_MEMORY_URL JUNTO_SHARED_MEMORY_URL JUNTO_CHANNEL_DELAY JUNTO_COMPONENT
 
 # Pre-flight: ensure channel settings in remote-settings.json
 if [[ "$PLUGIN" == "true" ]] && [[ -f "${HOME}/.claude/hooks/ensure-channel-settings.sh" ]]; then
@@ -457,6 +467,8 @@ else
         --out "/tmp/junto-${JUNTO_AGENT}-${JUNTO_PROJECT}-prompt.md"
     )
     [[ "$PLUGIN" == "true" ]] && RENDER_ARGS+=(--plugin-present true)
+    [[ -n "${JUNTO_ROLES:-}" ]] && RENDER_ARGS+=(--roles "$JUNTO_ROLES")
+    [[ -n "${JUNTO_TECH:-}" ]] && RENDER_ARGS+=(--tech "$JUNTO_TECH")
     [[ -n "${JUNTO_OVERLAY:-}" ]] && RENDER_ARGS+=(--overlay "$JUNTO_OVERLAY")
     PROMPT_FILE=$(bash "${TEMPLATES}/render.sh" "${RENDER_ARGS[@]}")
 fi
@@ -481,6 +493,7 @@ if [[ "$SETUP_MODE" == "false" ]] && command -v python3 >/dev/null 2>&1; then
     # The key goes in via env, not argv, so it stays out of `ps`.
     # config is sourced, not exported, so pass the opt-in flag through too.
     JUNTO_API_KEY="${JUNTO_API_KEY:-}" JUNTO_MATERIALIZE_SKILLS="${JUNTO_MATERIALIZE_SKILLS:-0}" \
+        JUNTO_ROLES="${JUNTO_ROLES:-}" JUNTO_TECH="${JUNTO_TECH:-}" \
         python3 "${JUNTO_DIR}/junto-skills.py" \
         --project "$JUNTO_PROJECT" --agent "$JUNTO_AGENT" --cwd "$(pwd)" \
         --url "$JUNTO_MEMORY_URL" || true

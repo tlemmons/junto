@@ -60,6 +60,8 @@ param(
     [string]$ApiKey = "",
     [string]$Overlay = "",
     [string]$Extras = "",
+    [string]$Roles = "",
+    [string]$Tech = "",
     [string]$Out = ""
 )
 
@@ -96,6 +98,25 @@ Your launcher loaded the junto-inbox plugin, which binds its own shared-memory s
     $pluginSessionBlock = ""
 }
 
+# "coder, qa" -> ["coder", "qa"] for the memory_start_session call
+# (design:agent-roles-v0). Names are checked so nothing breaks out of the quotes.
+function ConvertTo-NameList([string]$name, [string]$raw) {
+    $items = @($raw -split '[,\s]+' | Where-Object { $_ -ne '' })
+    foreach ($item in $items) {
+        if ($item -notmatch '^[A-Za-z0-9_.+#/-]+$') {
+            Write-Error "render.ps1: -${name}: invalid name '$item' (allowed: letters, digits, _ . + # / -)"
+            exit 2
+        }
+    }
+    if ($items.Count -eq 0) { return "" }
+    return '[' + (($items | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']'
+}
+$scopeLines = @()
+$rolesList = ConvertTo-NameList 'Roles' $Roles
+$techList  = ConvertTo-NameList 'Tech' $Tech
+if ($rolesList) { $scopeLines += "    roles=$rolesList," }
+if ($techList)  { $scopeLines += "    tech=$techList," }
+
 $content = Get-Content -Raw -Encoding utf8 -Path $base
 if ($Overlay) {
     if (-not (Test-Path $Overlay)) { Write-Error "render.ps1: overlay missing: $Overlay"; exit 1 }
@@ -114,6 +135,12 @@ $content = $content.Replace('{{cwd}}',                  $Cwd)
 $content = $content.Replace('{{plugin_present}}',       $pluginStr)
 $content = $content.Replace('{{auth_block}}',           $authBlock)
 $content = $content.Replace('{{plugin_session_block}}', $pluginSessionBlock)
+# Drop the placeholder's whole line when unset, so the output matches render.sh.
+if ($scopeLines.Count -gt 0) {
+    $content = $content.Replace('{{session_scope_args}}', ($scopeLines -join "`n"))
+} else {
+    $content = $content -replace '(?m)^\{\{session_scope_args\}\}\r?\n', ''
+}
 
 # Safety: fail loud on unresolved tokens.
 $remaining = [regex]::Matches($content, '\{\{[^}]+\}\}')

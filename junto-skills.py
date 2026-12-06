@@ -33,6 +33,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -50,8 +51,21 @@ def base_url(url):
     return url[: -len("/mcp")] if url.endswith("/mcp") else url
 
 
+def env_list(name):
+    """JUNTO_ROLES / JUNTO_TECH ("coder, qa") -> ["coder", "qa"], or None if unset."""
+    items = [p for p in re.split(r"[,\s]+", os.environ.get(name, "")) if p]
+    return items or None
+
+
 def fetch(url, api_key, project, agent, cwd):
-    body = json.dumps({"project": project, "role": agent, "working_directory": cwd}).encode()
+    payload = {"project": project, "role": agent, "working_directory": cwd}
+    # Declared roles/tech (design:agent-roles-v0). Unset -> the server uses the
+    # agent's registered profile, so they are only sent when given.
+    for key, env in (("roles", "JUNTO_ROLES"), ("tech", "JUNTO_TECH")):
+        val = env_list(env)
+        if val:
+            payload[key] = val
+    body = json.dumps(payload).encode()
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
