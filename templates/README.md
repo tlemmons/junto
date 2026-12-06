@@ -42,13 +42,20 @@ If a rule belongs here, it must apply to **every** junto agent regardless of
 project. If it doesn't, it belongs in an overlay (or in `CLAUDE.md` as
 repo-specific orientation).
 
-The base also contains two **renderer-injected conditional blocks**:
+The base also contains three **renderer-injected conditional blocks**:
 
 - **`{{auth_block}}`** — one-line statement about API key. Populated by the
   renderer from `--api-key` (or "none configured" if absent).
 - **`{{plugin_session_block}}`** — multi-line block clarifying that the
   junto-inbox plugin's session is distinct from the agent's session.
   Injected only when `--plugin-present true`; omitted entirely otherwise.
+- **`{{session_scope_args}}`** — the optional `roles=[...]` / `tech=[...]`
+  lines inside the `memory_start_session` call (design:agent-roles-v0).
+  Built from `--roles` / `--tech` (render.ps1: `-Roles` / `-Tech`), each a
+  comma- or space-separated list such as `"coder"` or `"python,typescript"`.
+  When neither is given the line is dropped and the server uses the agent's
+  registered profile. Names may use letters, digits and `_ . + # / -`; any
+  other character fails the render (exit 2).
 
 Adopters do NOT provide values for these directly — the renderer derives
 them from other args.

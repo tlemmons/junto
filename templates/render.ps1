@@ -60,17 +60,26 @@ param(
     [string]$ApiKey = "",
     [string]$Overlay = "",
     [string]$Extras = "",
+    [string]$Roles = "",
+    [string]$Tech = "",
     [string]$Out = ""
 )
 
 $ErrorActionPreference = "Stop"
 
+# Print to stderr and exit with a specific code. Write-Error can't be used
+# here: with ErrorActionPreference=Stop it throws, so the script ends with
+# exit code 1 before any `exit N` after it runs.
+function Stop-Render([int]$code, [string[]]$lines) {
+    foreach ($l in $lines) { [Console]::Error.WriteLine($l) }
+    exit $code
+}
+
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $base = Join-Path $scriptDir "junto-system-prompt.md.tmpl"
 
 if (-not (Test-Path $base)) {
-    Write-Error "render.ps1: base template not found: $base"
-    exit 1
+    Stop-Render 1 "render.ps1: base template not found: $base"
 }
 
 $pluginStr = if ($PluginPresent) { "true" } else { "false" }
@@ -96,13 +105,31 @@ Your launcher loaded the junto-inbox plugin, which binds its own shared-memory s
     $pluginSessionBlock = ""
 }
 
+# "coder, qa" -> ["coder", "qa"] for the memory_start_session call
+# (design:agent-roles-v0). Names are checked so nothing breaks out of the quotes.
+function ConvertTo-NameList([string]$name, [string]$raw) {
+    $items = @($raw -split '[,\s]+' | Where-Object { $_ -ne '' })
+    foreach ($item in $items) {
+        if ($item -notmatch '^[A-Za-z0-9_.+#/-]+$') {
+            Stop-Render 2 "render.ps1: -${name}: invalid name '$item' (allowed: letters, digits, _ . + # / -)"
+        }
+    }
+    if ($items.Count -eq 0) { return "" }
+    return '[' + (($items | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']'
+}
+$scopeLines = @()
+$rolesList = ConvertTo-NameList 'Roles' $Roles
+$techList  = ConvertTo-NameList 'Tech' $Tech
+if ($rolesList) { $scopeLines += "    roles=$rolesList," }
+if ($techList)  { $scopeLines += "    tech=$techList," }
+
 $content = Get-Content -Raw -Encoding utf8 -Path $base
 if ($Overlay) {
-    if (-not (Test-Path $Overlay)) { Write-Error "render.ps1: overlay missing: $Overlay"; exit 1 }
+    if (-not (Test-Path $Overlay)) { Stop-Render 1 "render.ps1: overlay missing: $Overlay" }
     $content += "`n`n## Project overlay`n`n" + (Get-Content -Raw -Encoding utf8 -Path $Overlay)
 }
 if ($Extras) {
-    if (-not (Test-Path $Extras))  { Write-Error "render.ps1: extras missing: $Extras"; exit 1 }
+    if (-not (Test-Path $Extras))  { Stop-Render 1 "render.ps1: extras missing: $Extras" }
     $content += "`n`n## Per-agent extras`n`n" + (Get-Content -Raw -Encoding utf8 -Path $Extras)
 }
 
@@ -114,13 +141,17 @@ $content = $content.Replace('{{cwd}}',                  $Cwd)
 $content = $content.Replace('{{plugin_present}}',       $pluginStr)
 $content = $content.Replace('{{auth_block}}',           $authBlock)
 $content = $content.Replace('{{plugin_session_block}}', $pluginSessionBlock)
+# Drop the placeholder's whole line when unset, so the output matches render.sh.
+if ($scopeLines.Count -gt 0) {
+    $content = $content.Replace('{{session_scope_args}}', ($scopeLines -join "`n"))
+} else {
+    $content = $content -replace '(?m)^\{\{session_scope_args\}\}\r?\n', ''
+}
 
 # Safety: fail loud on unresolved tokens.
 $remaining = [regex]::Matches($content, '\{\{[^}]+\}\}')
 if ($remaining.Count -gt 0) {
-    Write-Error "render.ps1: unresolved tokens remain — refusing to ship:"
-    $remaining | ForEach-Object { Write-Error "  $($_.Value)" }
-    exit 3
+    Stop-Render 3 (@("render.ps1: unresolved tokens remain — refusing to ship:") + @($remaining | ForEach-Object { "  $($_.Value)" }))
 }
 
 if ($Out) {

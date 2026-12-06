@@ -213,6 +213,8 @@ if (Test-Path $ConfigPath) {
     Get-Content $ConfigPath | ForEach-Object {
         if ($_ -match '^\s*([A-Z_][A-Z0-9_]*)="([^"]*)"' -and $_ -notmatch '^\s*#') {
             $varName = $Matches[1]; $varValue = $Matches[2]
+            # Roles/tech are per-agent like identity: shell env only, never from config.
+            if ($varName -in @('JUNTO_ROLES', 'JUNTO_TECH')) { return }
             if (-not [System.Environment]::GetEnvironmentVariable($varName, 'Process')) {
                 [System.Environment]::SetEnvironmentVariable($varName, $varValue, 'Process')
             }
@@ -402,10 +404,23 @@ if ($SetupMode) {
         PluginPresent   = (-not $NoPlugin.IsPresent)
         Out             = $promptFile
     }
+    if ($env:JUNTO_ROLES) { $renderArgs['Roles'] = $env:JUNTO_ROLES }
+    if ($env:JUNTO_TECH)  { $renderArgs['Tech']  = $env:JUNTO_TECH }
     if ($env:JUNTO_OVERLAY -and (Test-Path $env:JUNTO_OVERLAY)) {
         $renderArgs['Overlay'] = $env:JUNTO_OVERLAY
     }
+    # render.ps1 reports failure through its exit code (it writes stderr and exits),
+    # so stop here instead of launching claude with a missing or stale prompt.
+    # Reset first: a script that ends without `exit` leaves LASTEXITCODE as the
+    # last native command set it. Use $global: for both the reset and the read; a
+    # plain assignment would make a script-local copy that hides render's code.
+    $global:LASTEXITCODE = 0
     & (Join-Path $TemplatesDir 'render.ps1') @renderArgs | Out-Null
+    $renderExit = $global:LASTEXITCODE
+    if ($renderExit -ne 0) {
+        [Console]::Error.WriteLine("junto: render.ps1 failed (exit $renderExit); not launching.")
+        exit $renderExit
+    }
 }
 
 # Opt into Sonnet 1M context window
@@ -436,7 +451,13 @@ function Sync-JuntoSkills {
     if ($base.EndsWith('/mcp')) { $base = $base.Substring(0, $base.Length - 4) }
     $headers = @{}
     if ($env:JUNTO_API_KEY) { $headers['Authorization'] = "Bearer $($env:JUNTO_API_KEY)" }
-    $body = @{ project = $env:JUNTO_PROJECT; role = $env:JUNTO_AGENT; working_directory = $cwd } | ConvertTo-Json -Compress
+    $payload = @{ project = $env:JUNTO_PROJECT; role = $env:JUNTO_AGENT; working_directory = $cwd }
+    # Declared roles/tech (design:agent-roles-v0); unset -> the server uses the profile.
+    foreach ($pair in @(@('roles', $env:JUNTO_ROLES), @('tech', $env:JUNTO_TECH))) {
+        $items = @("$($pair[1])" -split '[,\s]+' | Where-Object { $_ -ne '' })
+        if ($items.Count -gt 0) { $payload[$pair[0]] = $items }
+    }
+    $body = $payload | ConvertTo-Json -Compress
     try {
         $resp = Invoke-WebRequest -Uri "$base/export-skills" -Method Post -Headers $headers `
             -ContentType 'application/json' -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) `
