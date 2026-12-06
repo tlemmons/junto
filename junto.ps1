@@ -409,7 +409,18 @@ if ($SetupMode) {
     if ($env:JUNTO_OVERLAY -and (Test-Path $env:JUNTO_OVERLAY)) {
         $renderArgs['Overlay'] = $env:JUNTO_OVERLAY
     }
+    # render.ps1 reports failure through its exit code (it writes stderr and exits),
+    # so stop here instead of launching claude with a missing or stale prompt.
+    # Reset first: a script that ends without `exit` leaves LASTEXITCODE as the
+    # last native command set it. Use $global: for both the reset and the read; a
+    # plain assignment would make a script-local copy that hides render's code.
+    $global:LASTEXITCODE = 0
     & (Join-Path $TemplatesDir 'render.ps1') @renderArgs | Out-Null
+    $renderExit = $global:LASTEXITCODE
+    if ($renderExit -ne 0) {
+        [Console]::Error.WriteLine("junto: render.ps1 failed (exit $renderExit); not launching.")
+        exit $renderExit
+    }
 }
 
 # Opt into Sonnet 1M context window

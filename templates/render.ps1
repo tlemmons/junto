@@ -67,12 +67,19 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Print to stderr and exit with a specific code. Write-Error can't be used
+# here: with ErrorActionPreference=Stop it throws, so the script ends with
+# exit code 1 before any `exit N` after it runs.
+function Stop-Render([int]$code, [string[]]$lines) {
+    foreach ($l in $lines) { [Console]::Error.WriteLine($l) }
+    exit $code
+}
+
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $base = Join-Path $scriptDir "junto-system-prompt.md.tmpl"
 
 if (-not (Test-Path $base)) {
-    Write-Error "render.ps1: base template not found: $base"
-    exit 1
+    Stop-Render 1 "render.ps1: base template not found: $base"
 }
 
 $pluginStr = if ($PluginPresent) { "true" } else { "false" }
@@ -104,8 +111,7 @@ function ConvertTo-NameList([string]$name, [string]$raw) {
     $items = @($raw -split '[,\s]+' | Where-Object { $_ -ne '' })
     foreach ($item in $items) {
         if ($item -notmatch '^[A-Za-z0-9_.+#/-]+$') {
-            Write-Error "render.ps1: -${name}: invalid name '$item' (allowed: letters, digits, _ . + # / -)"
-            exit 2
+            Stop-Render 2 "render.ps1: -${name}: invalid name '$item' (allowed: letters, digits, _ . + # / -)"
         }
     }
     if ($items.Count -eq 0) { return "" }
@@ -119,11 +125,11 @@ if ($techList)  { $scopeLines += "    tech=$techList," }
 
 $content = Get-Content -Raw -Encoding utf8 -Path $base
 if ($Overlay) {
-    if (-not (Test-Path $Overlay)) { Write-Error "render.ps1: overlay missing: $Overlay"; exit 1 }
+    if (-not (Test-Path $Overlay)) { Stop-Render 1 "render.ps1: overlay missing: $Overlay" }
     $content += "`n`n## Project overlay`n`n" + (Get-Content -Raw -Encoding utf8 -Path $Overlay)
 }
 if ($Extras) {
-    if (-not (Test-Path $Extras))  { Write-Error "render.ps1: extras missing: $Extras"; exit 1 }
+    if (-not (Test-Path $Extras))  { Stop-Render 1 "render.ps1: extras missing: $Extras" }
     $content += "`n`n## Per-agent extras`n`n" + (Get-Content -Raw -Encoding utf8 -Path $Extras)
 }
 
@@ -145,9 +151,7 @@ if ($scopeLines.Count -gt 0) {
 # Safety: fail loud on unresolved tokens.
 $remaining = [regex]::Matches($content, '\{\{[^}]+\}\}')
 if ($remaining.Count -gt 0) {
-    Write-Error "render.ps1: unresolved tokens remain — refusing to ship:"
-    $remaining | ForEach-Object { Write-Error "  $($_.Value)" }
-    exit 3
+    Stop-Render 3 (@("render.ps1: unresolved tokens remain — refusing to ship:") + @($remaining | ForEach-Object { "  $($_.Value)" }))
 }
 
 if ($Out) {
